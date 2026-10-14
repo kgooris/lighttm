@@ -3,6 +3,8 @@ name = "lighttm"
 version = "0.3.0"
 edition = "2024"
 description = "Lightweight Windows task manager"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/kgooris/lighttm"
 
 [dependencies.windows-sys]
 version = "0.61.2"

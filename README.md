@@ -169,6 +169,19 @@ git push origin v0.3.0
 Corrections and new languages are welcome: all strings live in `src/i18n.rs`, one row per
 string with a column per language.
 
+## License
+
+LightTM is dual-licensed under either of
+
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for
+inclusion in LightTM by you, as defined in the Apache-2.0 license, shall be dual-licensed
+as above, without any additional terms or conditions.
+
 ## Disclaimer
 
 LightTM is an independent project and is not affiliated with or endorsed by Microsoft.
