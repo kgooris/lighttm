@@ -25,6 +25,7 @@ mod table;
 mod theme;
 mod users;
 mod util;
+mod worker;
 
 use core::ptr::{null, null_mut};
 use std::cell::{Cell, RefCell};
@@ -44,7 +45,7 @@ use i18n::{t, tf};
 use pages::*;
 use perf::{Dev, History, PerfState, Statics};
 use procmeta::{AppWindow, MetaCache};
-use sampler::{Sampler, Snapshot};
+use sampler::Snapshot;
 use services::{Service, ServiceList};
 use settings::{Choice, Settings};
 use startup::StartupItem;
@@ -53,10 +54,10 @@ use theme::{Fonts, Theme};
 use users::Session;
 use util::{scale, wide};
 
-const TIMER_ID: usize = 1;
 const TABLE_ID_BASE: usize = 1000;
 const SEARCH_ID: usize = 900;
 const WM_APP_SERVICE_DONE: u32 = WM_APP + 1;
+const WM_APP_SNAPSHOT: u32 = WM_APP + 2;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
@@ -137,7 +138,8 @@ pub struct Ui {
     pub tables: Vec<Table>,
     pub perf_hwnd: HWND,
     pub settings_hwnd: HWND,
-    pub sampler: Sampler,
+    /// Background sampling thread (started once the window exists).
+    pub worker: Option<worker::Worker>,
     pub snap: Snapshot,
     pub meta: MetaCache,
     pub windows: HashMap<u32, AppWindow>,
@@ -225,7 +227,7 @@ fn main() {
         tables: make_tables(),
         perf_hwnd: null_mut(),
         settings_hwnd: null_mut(),
-        sampler: Sampler::new(),
+        worker: None,
         snap: Snapshot::default(),
         meta: MetaCache::new(),
         windows: HashMap::new(),
@@ -312,7 +314,14 @@ fn main() {
             DispatchMessageW(&msg);
         }
     }
-    // Dropping the UI stops the ETW session.
+    with(|ui| {
+        if let Some(w) = ui.worker.as_mut() {
+            w.stop();
+        }
+    });
+    // The sampling thread normally stops the ETW session itself; make sure it
+    // also ends when that thread is stuck in a hung Windows call.
+    etw::stop_session();
     UI.with(|u| drop(u.borrow_mut().take()));
 }
 
@@ -327,7 +336,7 @@ fn handle_key(vk: u16) -> bool {
             return true;
         }
         if vk == VK_F5 {
-            tick();
+            request_refresh();
             return true;
         }
         if vk == VK_ESCAPE && GetFocus() == edit {
@@ -568,9 +577,21 @@ fn refresh_page(ensure_visible: bool) {
     invalidate_main();
 }
 
+/// Asks the sampling thread for a new snapshot right away (F5, after actions).
+fn request_refresh() {
+    read(|ui| {
+        if let Some(w) = &ui.worker {
+            w.refresh_now();
+        }
+    });
+}
+
+/// Applies the latest snapshot from the sampling thread.
 fn tick() {
-    with(|ui| {
-        ui.snap = ui.sampler.sample();
+    let applied = with(|ui| {
+        let Some(update) = ui.worker.as_ref().and_then(|w| w.take()) else { return false };
+        ui.snap = update.snap;
+        ui.statics.disks = update.disks;
         ui.windows = procmeta::app_windows();
         let mut alive = HashSet::new();
         for p in &ui.snap.procs {
@@ -582,9 +603,6 @@ fn tick() {
             ui.meta.refresh_efficiency();
         }
         ui.hist.push(&ui.snap);
-        for d in &ui.snap.sys.disks {
-            ui.statics.disks.entry(d.number).or_insert_with(|| sysinfo::disk_info(d.number));
-        }
         if ui.tick % 3 == 0 || ui.page == Page::Services {
             ui.services = ui.svc_list.enumerate();
         }
@@ -598,8 +616,11 @@ fn tick() {
             ui.statics.ips = sysinfo::ip_addresses();
         }
         ui.tick += 1;
+        true
     });
-    refresh_page(false);
+    if applied == Some(true) {
+        refresh_page(false);
+    }
 }
 
 fn refresh_connections(ui: &mut Ui) {
@@ -626,14 +647,11 @@ fn set_page(page: Page) {
 }
 
 fn restart_timer() {
-    if let Some((hwnd, interval)) = read(|ui| (ui.hwnd, ui.settings.interval_ms())) {
-        unsafe {
-            KillTimer(hwnd, TIMER_ID);
-            if let Some(ms) = interval {
-                SetTimer(hwnd, TIMER_ID, ms, None);
-            }
+    read(|ui| {
+        if let Some(w) = &ui.worker {
+            w.set_interval(ui.settings.interval_ms().unwrap_or(0));
         }
-    }
+    });
 }
 
 fn apply_theme() {
@@ -727,7 +745,7 @@ fn end_processes(hwnd: HWND, tg: &Target, page: Page, tree: bool) {
     if let Some(e) = err {
         message(hwnd, &actions::error_text(e), MB_OK | MB_ICONERROR);
     }
-    tick();
+    request_refresh();
 }
 
 fn select_in(t: usize, key: Key) {
@@ -1156,9 +1174,10 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                 }
                 apply_theme();
                 apply_topmost();
-                tick();
                 place_children();
-                restart_timer();
+                // All measuring happens on a background thread so a hanging Windows data
+                // source can never block the window.
+                with(|ui| ui.worker = Some(worker::Worker::start(hwnd, WM_APP_SNAPSHOT, ui.settings.interval_ms().unwrap_or(0))));
                 if let Some(h) = read(|ui| table_of(ui.page).map(|t| ui.tables[t].hwnd)).flatten() {
                     SetFocus(h);
                 }
@@ -1220,7 +1239,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                 }
                 0
             }
-            WM_TIMER if wparam == TIMER_ID => {
+            WM_APP_SNAPSHOT => {
                 tick();
                 0
             }
@@ -1302,7 +1321,6 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                 0
             }
             WM_DESTROY => {
-                KillTimer(hwnd, TIMER_ID);
                 if let Some(s) = read(|ui| ui.settings) {
                     s.save();
                 }

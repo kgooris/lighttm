@@ -105,6 +105,16 @@ impl NetMonitor {
     }
 }
 
+/// Stops the trace session by name (no-op when it isn't running). Used at exit in
+/// case the sampling thread that owns the monitor is stuck.
+pub fn stop_session() {
+    let name = wide(SESSION);
+    let mut properties = new_properties();
+    unsafe {
+        ControlTraceW(core::mem::zeroed(), name.as_ptr(), properties.as_mut_ptr().cast(), EVENT_TRACE_CONTROL_STOP);
+    }
+}
+
 impl Drop for NetMonitor {
     fn drop(&mut self) {
         let name = wide(SESSION);
