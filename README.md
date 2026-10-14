@@ -6,6 +6,10 @@
 
 <p align="center">A lightweight task manager for Windows 10 and 11, in a single ~0.5 MB executable.</p>
 
+<p align="center">
+  <img src="docs/screenshots/white-processes.png" width="800" alt="LightTM Processes page in the light theme">
+</p>
+
 ---
 
 ## Why LightTM?
@@ -27,6 +31,23 @@ starts instantly.
 | Executable size | ~5.7 MB | ~0.5 MB (icon and 6 languages included) |
 | Runtime / framework | Windows UI frameworks | none (plain Win32) |
 | Portable (no install needed) | no | yes |
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/black-processes.png" alt="Processes page, dark theme, in Dutch"><br><sub><b>Processes</b>: dark theme, here in Dutch</sub></td>
+    <td width="50%"><img src="docs/screenshots/performance.png" alt="Performance page with CPU graph"><br><sub><b>Performance</b>: CPU, memory, disks, Wi-Fi/Ethernet and GPUs</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/netstats.png" alt="Network page listing TCP and UDP connections per process"><br><sub><b>Network</b>: every connection with its process, like <code>netstat -nao</code></sub></td>
+    <td><img src="docs/screenshots/proc-details-listeningports.png" alt="Details page with a Listening ports column"><br><sub><b>Details</b>: with the extra <i>Listening ports</i> column</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/startup-apps.png" alt="Startup apps page"><br><sub><b>Startup apps</b>: enable or disable items, last BIOS time</sub></td>
+    <td></td>
+  </tr>
+</table>
 
 ## Features
 
@@ -86,6 +107,21 @@ starts instantly.
 Download the latest `LightTM-<version>.zip` (or just `lighttm.exe`) from the
 [Releases](../../releases) page.
 
+> **The release downloads are not code-signed (yet).** When you start LightTM for the first
+> time, Windows SmartScreen may show *"Windows protected your PC"*: click *More info* →
+> *Run anyway*. The UAC prompt will show *Unknown publisher*.
+>
+> Each release includes `SHA256SUMS.txt`. To check that your download is the one GitHub
+> built, compare it with:
+>
+> ```powershell
+> Get-FileHash .\LightTM-0.3.0.zip -Algorithm SHA256
+> ```
+>
+> Releases are built by GitHub Actions straight from this repository (see
+> [Automated builds](#automated-builds-github-actions)), and you can always
+> [build LightTM yourself](#build-from-source).
+
 **Portable**: run `lighttm.exe` from anywhere. To always run it as administrator,
 right-click it → *Properties* → *Compatibility* → *Run this program as an administrator*.
 
@@ -94,9 +130,10 @@ right-click it → *Properties* → *Compatibility* → *Run this program as an 
 - copies LightTM to `C:\Program Files\LightTM` and adds a Start menu shortcut
 - sets *Run as administrator* for the installed program
 - registers LightTM under *Settings → Apps*, so you can uninstall it there
-- optionally (it asks first) trusts the LightTM code-signing certificate, so Windows shows
-  LightTM as a verified publisher. The certificate is self-signed and restricted to code
-  signing: it can't be used for websites or to issue other certificates.
+- for signed packages only: optionally (it asks first) trusts the LightTM code-signing
+  certificate, so Windows shows LightTM as a verified publisher. The certificate is
+  self-signed and restricted to code signing: it can't be used for websites or to issue
+  other certificates. Unsigned packages skip this step.
 
 `uninstall.cmd` (or *Settings → Apps → LightTM → Uninstall*) removes everything again,
 including the certificate trust.
@@ -137,8 +174,8 @@ meant to run on a normal Windows desktop.
 - **CI** (`.github/workflows/ci.yml`): every push to `main` and every pull request builds the
   release executable on a Windows runner and keeps it as a downloadable workflow artifact.
 - **Release** (`.github/workflows/release.yml`): pushing a tag such as `v0.3.0` (matching the
-  version in `Cargo.toml`) builds, packages and publishes a GitHub Release with the zip and
-  the exe.
+  version in `Cargo.toml`) builds, packages and publishes a GitHub Release with the zip, the
+  exe and `SHA256SUMS.txt`.
   - Optional signing: add the repository secrets `SIGNING_PFX_BASE64` (the `.pfx` file,
     base64-encoded) and `SIGNING_PFX_PASSWORD`. Without them the release is unsigned.
 

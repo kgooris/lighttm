@@ -37,12 +37,22 @@ jobs:
           } else {
             ./packaging/build-release.ps1 -TargetDir $target -NoSign
           }
+      - name: Checksums
+        id: sums
+        shell: pwsh
+        run: |
+          $sums = Join-Path $env:RUNNER_TEMP 'SHA256SUMS.txt'
+          Get-FileHash "${{ steps.pkg.outputs.zip }}", "${{ steps.pkg.outputs.exe }}" -Algorithm SHA256 |
+            ForEach-Object { '{0}  {1}' -f $_.Hash.ToLower(), (Split-Path $_.Path -Leaf) } |
+            Set-Content -Path $sums -Encoding ascii
+          Get-Content $sums
+          "file=$sums" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - name: Publish GitHub release
         if: startsWith(github.ref, 'refs/tags/')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" "${{ steps.pkg.outputs.zip }}" "${{ steps.pkg.outputs.exe }}" --title "LightTM ${{ github.ref_name }}" --generate-notes
+        run: gh release create "${{ github.ref_name }}" "${{ steps.pkg.outputs.zip }}" "${{ steps.pkg.outputs.exe }}" "${{ steps.sums.outputs.file }}" --title "LightTM ${{ github.ref_name }}" --generate-notes
       - name: Keep build as workflow artifact
         uses: actions/upload-artifact@v4
         with:

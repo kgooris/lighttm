@@ -298,7 +298,25 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 let nm = &*(lparam as *const NMCUSTOMDRAW);
                 if nm.dwDrawStage == CDDS_PREPAINT {
                     crate::with_ctx(table_id, |_, ctx| fill_header_bg(nm, ctx));
-                    return CDRF_NOTIFYITEMDRAW as LRESULT;
+                    return (CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT) as LRESULT;
+                }
+                if nm.dwDrawStage == CDDS_POSTPAINT {
+                    // The area right of the last column is painted by the control's own
+                    // theme after our items; repaint it in our colours.
+                    let header = hdr.hwndFrom;
+                    let count = SendMessageW(header, HDM_GETITEMCOUNT, 0, 0);
+                    let mut last = rect(0, 0, 0, 0);
+                    if count > 0 {
+                        SendMessageW(header, HDM_GETITEMRECT, (count - 1) as usize, &mut last as *mut RECT as LPARAM);
+                    }
+                    let mut client = rect(0, 0, 0, 0);
+                    GetClientRect(header, &mut client);
+                    crate::with_ctx(table_id, |_, ctx| {
+                        let filler = rect(last.right, client.top, client.right, client.bottom);
+                        gfx::fill(nm.hdc, &filler, ctx.theme.layer);
+                        gfx::line(nm.hdc, filler.left, filler.bottom - 1, filler.right, filler.bottom - 1, ctx.theme.layer_border);
+                    });
+                    return CDRF_DODEFAULT as LRESULT;
                 }
                 if nm.dwDrawStage == CDDS_ITEMPREPAINT {
                     let done = crate::with_ctx(table_id, |table, ctx| draw_header(nm, table, ctx)).is_some();
