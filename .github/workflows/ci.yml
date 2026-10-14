@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Build (release)
+        run: cargo build --release --locked
+      # Most tests read live system data (GPU, sessions, services) and are meant for a
+      # real desktop; CI runs the portable ones.
+      - name: Test
+        run: cargo test --release --locked i18n
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lighttm-exe
+          path: target/release/lighttm.exe
