@@ -4,11 +4,12 @@ LightTM installer. Run elevated (install.cmd does that).
   - copies lighttm.exe to %ProgramFiles%\LightTM
   - optionally (asked) trusts the LightTM self-signed code-signing certificate on
     this computer (LocalMachine Root + TrustedPublisher), then verifies the signature
-  - marks the exe "Run this program as an administrator" for all users
+  - with -RunAsAdmin: marks the exe "Run this program as an administrator" for all users
+    (by default LightTM starts normally and offers "Restart as administrator")
   - creates a Start menu shortcut
 #>
 param(
-    [switch]$NoRunAsAdmin,
+    [switch]$RunAsAdmin,
     [switch]$TrustCertificate,
     [switch]$SkipCertificateTrust
 )
@@ -63,7 +64,7 @@ if ((Test-Path $cerFile) -and -not $SkipCertificateTrust) {
 # "Run this program as an administrator" (Compatibility tab, all users).
 $layers = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers'
 New-Item -Path $layers -Force | Out-Null
-if ($NoRunAsAdmin) {
+if (-not $RunAsAdmin) {
     Remove-ItemProperty -Path $layers -Name $exe -ErrorAction SilentlyContinue
 } else {
     Set-ItemProperty -Path $layers -Name $exe -Value '~ RUNASADMIN'

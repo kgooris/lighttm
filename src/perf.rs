@@ -366,7 +366,7 @@ fn cpu_panel(hdc: HDC, p: &RECT, v: &View, logical: bool) -> RECT {
         let cols = ((n as f64 * w / h).sqrt().ceil() as usize).clamp(1, n);
         let rows = n.div_ceil(cols);
         let lh = v.s(18);
-        gfx::text(hdc, tr("% Utilization over 60 seconds"), &rect(gr.left, gr.top, gr.right, gr.top + lh), v.fonts.small, v.theme.text2, gfx::LEFT);
+        gfx::text(hdc, tr("Utilization (last 60 seconds)"), &rect(gr.left, gr.top, gr.right, gr.top + lh), v.fonts.small, v.theme.text2, gfx::LEFT);
         gfx::text(hdc, "100%", &rect(gr.left, gr.top, gr.right, gr.top + lh), v.fonts.small, v.theme.text2, gfx::RIGHT);
         let area = rect(gr.left, gr.top + lh + v.s(2), gr.right, gr.bottom - lh);
         let gap = v.s(4);
@@ -379,7 +379,7 @@ fn cpu_panel(hdc: HDC, p: &RECT, v: &View, logical: bool) -> RECT {
         }
         area
     } else {
-        graph_block(hdc, &gr, v, CPU_COLOR, tr("% Utilization over 60 seconds"), "100%", &[Series { values: v.hist.cpu.values(), max: 100.0, dashed: false, fill: true }], true)
+        graph_block(hdc, &gr, v, CPU_COLOR, tr("Utilization (last 60 seconds)"), "100%", &[Series { values: v.hist.cpu.values(), max: 100.0, dashed: false, fill: true }], true)
     };
     let speed = c.base_mhz as f64 * sys.cpu_speed_pct / 100.0 / 1000.0;
     let kb = |b: u64| if b >= 1048576 { format!("{:.1} MB", b as f64 / 1048576.0) } else { format!("{} KB", b / 1024) };

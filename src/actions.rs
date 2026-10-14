@@ -130,8 +130,8 @@ pub fn run_new_task(owner: HWND) {
         }
         if let Some(f) = GetProcAddress(lib, 61usize as *const u8) {
             let run: extern "system" fn(HWND, HICON, *const u16, *const u16, *const u16, u32) = core::mem::transmute(f);
-            let title = wide(t("Create new task"));
-            let desc = wide(t("Type the name of a program, folder, document, or Internet resource, and Windows will open it for you."));
+            let title = wide(t("Run a new task"));
+            let desc = wide(t("Enter a program, folder, document or website to open."));
             run(owner, null_mut(), null(), title.as_ptr(), desc.as_ptr(), 0);
         }
     }

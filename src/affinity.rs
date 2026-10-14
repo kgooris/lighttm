@@ -94,7 +94,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
 pub fn choose(owner: HWND, name: &str, current: usize, system: usize, theme: &Theme, fonts: &Fonts, dpi: u32) -> Option<usize> {
     let s = |v: i32| scale(v, dpi);
     let cpus: Vec<usize> = (0..usize::BITS as usize).filter(|b| system & (1 << b) != 0).collect();
-    let prompt = tf("Which processors are allowed to run \"{0}\"?", &[name]);
+    let prompt = tf("Choose the processors \"{0}\" may use:", &[name]);
     unsafe {
         let hinst = GetModuleHandleW(null());
         let class = wide("LightTMAffinity");

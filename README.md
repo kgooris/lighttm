@@ -72,6 +72,8 @@ starts instantly.
 - **Search** across pages (Ctrl+F), refresh (F5), end task (Del).
 - **Settings**: theme (system / light / dark), default start page, update speed
   (0.5 s / 1 s / 4 s / paused), always on top, minimize on use.
+- **Restart as administrator**: LightTM starts with normal rights and elevates only when
+  you need it (top-right button, or offered automatically when an action is denied).
 
 ### Extras not found in Task Manager
 
@@ -101,6 +103,14 @@ starts instantly.
   I/O), not only physical disk traffic.
 - Ending or changing system processes, starting/stopping services and changing
   machine-wide startup items require administrator rights, just like in Task Manager.
+  Use *Restart as administrator* when you need them.
+- While an elevated LightTM is the active window, keyboard shortcuts of other programs
+  that run without administrator rights (screenshot tools, PowerToys, AutoHotkey…) don't
+  react. That is a Windows security rule (it applies to Task Manager too), which is why
+  LightTM starts without administrator rights by default.
+- Works on Windows 11 and Windows 10. LightTM uses the Windows system fonts (Segoe UI
+  Variable / Segoe Fluent Icons on Windows 11, Segoe UI / Segoe MDL2 Assets on Windows 10);
+  no fonts are bundled.
 
 ## Download and install
 
@@ -122,13 +132,14 @@ Download the latest `LightTM-<version>.zip` (or just `lighttm.exe`) from the
 > [Automated builds](#automated-builds-github-actions)), and you can always
 > [build LightTM yourself](#build-from-source).
 
-**Portable**: run `lighttm.exe` from anywhere. To always run it as administrator,
-right-click it → *Properties* → *Compatibility* → *Run this program as an administrator*.
+**Portable**: run `lighttm.exe` from anywhere. Use the *Restart as administrator* button
+when you need administrator rights. (To always start elevated: right-click `lighttm.exe` →
+*Properties* → *Compatibility* → *Run this program as an administrator*; see the shortcut
+note above.)
 
 **Installer**: unzip and double-click `install.cmd` (it asks for administrator rights). It:
 
 - copies LightTM to `C:\Program Files\LightTM` and adds a Start menu shortcut
-- sets *Run as administrator* for the installed program
 - registers LightTM under *Settings → Apps*, so you can uninstall it there
 - for signed packages only: optionally (it asks first) trusts the LightTM code-signing
   certificate, so Windows shows LightTM as a verified publisher. The certificate is
@@ -139,8 +150,8 @@ right-click it → *Properties* → *Compatibility* → *Run this program as an 
 including the certificate trust.
 
 Installer options (run `install.ps1` from an elevated PowerShell):
-`-TrustCertificate` / `-SkipCertificateTrust` skip the question; `-NoRunAsAdmin` doesn't set
-the administrator flag.
+`-TrustCertificate` / `-SkipCertificateTrust` skip the question; `-RunAsAdmin` makes the
+installed LightTM always start as administrator.
 
 ## Build from source
 
@@ -199,6 +210,8 @@ git push origin v0.3.0
 | `src/procmeta.rs` | per-process path, description, user, icon; app windows |
 | `src/actions.rs`, `src/services.rs`, `src/startup.rs`, `src/users.rs` | actions per page |
 | `src/i18n.rs` | translations (6 languages) and language detection |
+| `src/elevation.rs` | administrator detection and "Restart as administrator" |
+| `src/worker.rs` | background sampling thread (keeps the window responsive) |
 | `src/theme.rs`, `src/gfx.rs`, `src/util.rs` | Windows 11 theme, drawing, helpers |
 
 ## Translations

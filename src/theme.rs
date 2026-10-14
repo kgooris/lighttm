@@ -164,10 +164,32 @@ fn make_font(face: &str, px: i32, weight: i32, dpi: u32) -> HFONT {
     }
 }
 
+/// True when Windows really provides `face` (GDI silently substitutes missing fonts).
+fn font_installed(face: &str) -> bool {
+    unsafe {
+        let font = make_font(face, 12, 400, 96);
+        let dc = GetDC(core::ptr::null_mut());
+        let old = SelectObject(dc, font as HGDIOBJ);
+        let mut buf = [0u16; 64];
+        let n = GetTextFaceW(dc, buf.len() as i32, buf.as_mut_ptr());
+        SelectObject(dc, old);
+        ReleaseDC(core::ptr::null_mut(), dc);
+        DeleteObject(font as HGDIOBJ);
+        n > 0 && String::from_utf16_lossy(&buf[..(n as usize).saturating_sub(1)]).eq_ignore_ascii_case(face)
+    }
+}
+
+/// Uses the Windows 11 fonts when present, else their Windows 10 equivalents.
+/// Fonts are only referenced from the system, never shipped with LightTM.
+fn pick(preferred: &'static str, fallback: &'static str) -> &'static str {
+    if font_installed(preferred) { preferred } else { fallback }
+}
+
 impl Fonts {
     pub fn new(dpi: u32) -> Fonts {
-        let text = "Segoe UI Variable Text";
-        let display = "Segoe UI Variable Display";
+        let text = pick("Segoe UI Variable Text", "Segoe UI");
+        let display = pick("Segoe UI Variable Display", "Segoe UI");
+        let icon_face = pick("Segoe Fluent Icons", "Segoe MDL2 Assets");
         Fonts {
             body: make_font(text, 14, 400, dpi),
             body_bold: make_font(text, 14, 600, dpi),
@@ -175,8 +197,8 @@ impl Fonts {
             title: make_font(display, 20, 600, dpi),
             subtitle: make_font(display, 16, 600, dpi),
             big: make_font(display, 22, 400, dpi),
-            icons: make_font("Segoe Fluent Icons", 16, 400, dpi),
-            icons_small: make_font("Segoe Fluent Icons", 10, 400, dpi),
+            icons: make_font(icon_face, 16, 400, dpi),
+            icons_small: make_font(icon_face, 10, 400, dpi),
         }
     }
 
@@ -197,5 +219,14 @@ pub fn theme_list(list: HWND, header: HWND, dark: bool) {
         if !header.is_null() {
             SetWindowTheme(header, hd.as_ptr(), core::ptr::null());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn font_detection() {
+        assert!(super::font_installed("Segoe UI"));
+        assert!(!super::font_installed("No Such Font LightTM"));
     }
 }

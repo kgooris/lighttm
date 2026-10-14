@@ -7,6 +7,7 @@
 
 mod actions;
 mod affinity;
+mod elevation;
 mod etw;
 mod gfx;
 mod i18n;
@@ -41,7 +42,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use gfx::rect;
-use i18n::{t, tf};
+use i18n::{t, t as t_, tf};
 use pages::*;
 use perf::{Dev, History, PerfState, Statics};
 use procmeta::{AppWindow, MetaCache};
@@ -80,6 +81,14 @@ const NAV: [(Page, u16, &str); 7] = [
     (Page::Services, 0xEA86, "Services"),
     (Page::Network, 0xE968, "Network"),
 ];
+
+/// Page indices for the "default start page" setting and `--page=`.
+const PAGE_ORDER: [Page; 8] =
+    [Page::Processes, Page::Performance, Page::Startup, Page::Users, Page::Details, Page::Services, Page::Network, Page::Settings];
+
+fn window_title(elevated: bool) -> String {
+    if elevated { format!("LightTM ({})", t("Administrator")) } else { "LightTM".to_string() }
+}
 
 fn page_title(p: Page) -> &'static str {
     match p {
@@ -122,6 +131,7 @@ pub enum Hit {
     Hamburger,
     Nav(Page),
     Button(u32),
+    Elevate,
 }
 
 pub struct Ui {
@@ -157,6 +167,7 @@ pub struct Ui {
     pub settings_hits: Vec<(Choice, RECT)>,
     pub settings_hover: Option<Choice>,
     pub bios_ms: Option<u32>,
+    pub elevated: bool,
     pub conns: Vec<netconn::Conn>,
     pub listening: std::collections::BTreeMap<u32, String>,
     pub net_listen_only: bool,
@@ -212,7 +223,9 @@ fn main() {
     let dpi = unsafe { GetDpiForSystem() };
     DPI.with(|d| d.set(dpi));
     let dark = settings.theme == 2 || (settings.theme == 0 && theme::system_prefers_dark());
-    let start = [Page::Processes, Page::Performance, Page::Startup, Page::Users, Page::Details, Page::Services, Page::Network][settings.start_page as usize];
+    let start = elevation::page_argument()
+        .and_then(|i| PAGE_ORDER.get(i).copied())
+        .unwrap_or(PAGE_ORDER[settings.start_page as usize]);
     let ui = Ui {
         hwnd: null_mut(),
         dpi,
@@ -251,6 +264,7 @@ fn main() {
         settings_hits: Vec::new(),
         settings_hover: None,
         bios_ms: sysinfo::firmware_post_ms(),
+        elevated: elevation::is_elevated(),
         conns: Vec::new(),
         listening: Default::default(),
         net_listen_only: false,
@@ -285,7 +299,7 @@ fn main() {
             RegisterClassExW(&wc);
         }
         let class = wide("LightTMWindow");
-        let title = wide("LightTM");
+        let title = wide(&window_title(elevation::is_elevated()));
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
@@ -358,6 +372,8 @@ struct Layout {
     header: RECT,
     body: RECT,
     buttons: Vec<(u32, u16, &'static str, bool, RECT)>,
+    /// "Restart as administrator" (or the "Administrator" badge when elevated).
+    elevate: RECT,
 }
 
 fn toolbar(ui: &mut Ui) -> Vec<(u32, u16, &'static str, bool)> {
@@ -413,8 +429,17 @@ fn layout(ui: &mut Ui) -> Layout {
         y += s(44);
     }
     nav.push((Page::Settings, rect(s(6), rc.bottom - s(52), nav_w - s(6), rc.bottom - s(12))));
-    let sw = s(500).min(rc.right - nav_w - s(48)).max(s(160));
-    let sx = nav_w + ((rc.right - nav_w) - sw) / 2;
+    let elevate_label = if ui.elevated { t("Administrator") } else { t("Restart as administrator") };
+    let elevate_w = {
+        let hdc = unsafe { GetDC(ui.hwnd) };
+        let w = s(48) + gfx::text_width(hdc, elevate_label, ui.fonts.body);
+        unsafe { ReleaseDC(ui.hwnd, hdc) };
+        w
+    };
+    let elevate = rect(rc.right - s(12) - elevate_w, s(10), rc.right - s(12), s(42));
+    let room = elevate.left - nav_w - s(32);
+    let sw = s(500).min(room).max(s(160));
+    let sx = nav_w + (room + s(16) - sw) / 2;
     let header = rect(nav_w + s(24), top, rc.right - s(16), top + s(64));
     let mut buttons = Vec::new();
     let mut x = header.right;
@@ -436,6 +461,7 @@ fn layout(ui: &mut Ui) -> Layout {
         header,
         body: rect(nav_w + 1, top + s(64), rc.right, rc.bottom),
         buttons,
+        elevate,
     }
 }
 
@@ -443,6 +469,9 @@ fn hit_test(ui: &mut Ui, x: i32, y: i32) -> Option<Hit> {
     let l = layout(ui);
     if gfx::contains(&l.hamburger, x, y) {
         return Some(Hit::Hamburger);
+    }
+    if !ui.elevated && gfx::contains(&l.elevate, x, y) {
+        return Some(Hit::Elevate);
     }
     if let Some((p, _)) = l.nav.iter().find(|(_, r)| gfx::contains(r, x, y)) {
         return Some(Hit::Nav(*p));
@@ -477,6 +506,19 @@ fn paint_main(hdc: HDC, rc: &RECT, ui: &mut Ui) {
         if !ui.settings.nav_collapsed {
             gfx::text(hdc, page_title(*page), &rect(r.left + s(48), r.top, r.right, r.bottom), f.body, t.text, gfx::LEFT);
         }
+    }
+
+    // Restart as administrator / Administrator badge (top right).
+    let e = &l.elevate;
+    if ui.elevated {
+        gfx::glyph(hdc, 0xE7EF, &rect(e.left + s(10), e.top, e.left + s(34), e.bottom), f.icons, t.text2);
+        gfx::text(hdc, t_("Administrator"), &rect(e.left + s(40), e.top, e.right, e.bottom), f.body, t.text2, gfx::LEFT);
+    } else {
+        if ui.hover == Some(Hit::Elevate) {
+            gfx::round_rect(hdc, e, s(8), t.hover, None);
+        }
+        gfx::glyph(hdc, 0xE7EF, &rect(e.left + s(10), e.top, e.left + s(34), e.bottom), f.icons, t.text);
+        gfx::text(hdc, t_("Restart as administrator"), &rect(e.left + s(40), e.top, e.right, e.bottom), f.body, t.text, gfx::LEFT);
     }
 
     // Search box frame (the edit control sits inside it).
@@ -689,6 +731,8 @@ fn apply_language() {
     let Some((hwnd, edit, lang)) = read(|ui| (ui.hwnd, ui.search_edit, ui.settings.language)) else { return };
     i18n::set_language(lang);
     set_cue_banner(edit);
+    let title = wide(&window_title(read(|ui| ui.elevated).unwrap_or(false)));
+    unsafe { SetWindowTextW(hwnd, title.as_ptr()) };
     place_children();
     refresh_page(false);
     if let Some(headers) = read(|ui| ui.tables.iter().map(|t| t.header).collect::<Vec<_>>()) {
@@ -723,9 +767,9 @@ fn end_processes(hwnd: HWND, tg: &Target, page: Page, tree: bool) {
         return;
     }
     let ask = if tree {
-        Some(tf("Do you want to end the process tree of {0}?\n\nIf an open program is associated with this process, it will close and you will lose any unsaved data.", &[&tg.name]))
+        Some(tf("End {0} and all processes it started?\n\nOpen windows of these processes close immediately; unsaved work is lost.", &[&tg.name]))
     } else if page == Page::Details || tg.system {
-        Some(tf("Do you want to end {0}?\n\nIf an open program is associated with this process, it will close and you will lose any unsaved data. Ending a system process might result in system instability.", &[&tg.name]))
+        Some(tf("End {0}?\n\nIts open windows close immediately and unsaved work is lost. Stopping a Windows process can make the system unstable.", &[&tg.name]))
     } else {
         None
     };
@@ -743,9 +787,33 @@ fn end_processes(hwnd: HWND, tg: &Target, page: Page, tree: bool) {
         }
     }
     if let Some(e) = err {
-        message(hwnd, &actions::error_text(e), MB_OK | MB_ICONERROR);
+        report_error(hwnd, e);
     }
     request_refresh();
+}
+
+/// Restarts LightTM elevated on the current page; closes this instance when the
+/// elevated one started (the user may decline the UAC prompt).
+fn restart_as_admin() {
+    let Some((hwnd, page)) = read(|ui| (ui.hwnd, ui.page)) else { return };
+    let index = PAGE_ORDER.iter().position(|p| *p == page).unwrap_or(0);
+    if elevation::restart_elevated(hwnd, index) {
+        unsafe { DestroyWindow(hwnd) };
+    }
+}
+
+/// Shows an error; for "access denied" while not elevated, offers to restart
+/// LightTM as administrator instead.
+fn report_error(hwnd: HWND, code: u32) {
+    let elevated = read(|ui| ui.elevated).unwrap_or(true);
+    if code == ERROR_ACCESS_DENIED && !elevated {
+        let q = t("This action needs administrator rights.\n\nRestart LightTM as administrator now?");
+        if message(hwnd, q, MB_YESNO | MB_ICONWARNING) == IDYES {
+            restart_as_admin();
+        }
+    } else {
+        message(hwnd, &actions::error_text(code), MB_OK | MB_ICONERROR);
+    }
 }
 
 fn select_in(t: usize, key: Key) {
@@ -785,7 +853,7 @@ fn exec(cmd: u32) {
         C_EFF => {
             let on = !tg.efficiency;
             if on && tg.system {
-                let q = tf("Do you want to turn on Efficiency mode for {0}?\n\nThis is a Windows process; lowering its priority might cause system instability.", &[&tg.name]);
+                let q = tf("{0} is a Windows process.\n\nLimiting its priority with Efficiency mode can make Windows unstable. Continue?", &[&tg.name]);
                 if message(hwnd, &q, MB_YESNO | MB_ICONWARNING) != IDYES {
                     return;
                 }
@@ -802,7 +870,7 @@ fn exec(cmd: u32) {
                 }
             }
             if let Some(e) = err {
-                message(hwnd, &actions::error_text(e), MB_OK | MB_ICONERROR);
+                report_error(hwnd, e);
             }
         }
         C_LOCATION => util::open_file_location(&tg.path),
@@ -829,10 +897,10 @@ fn exec(cmd: u32) {
                 unsafe { SetCursor(LoadCursorW(null_mut(), IDC_WAIT)) };
                 match actions::create_dump(pid, &tg.name) {
                     Ok(path) => {
-                        message(hwnd, &tf("The file has been successfully created.\n\nThe file is located at:\n{0}", &[&path]), MB_OK | MB_ICONINFORMATION);
+                        message(hwnd, &tf("Memory dump saved:\n{0}", &[&path]), MB_OK | MB_ICONINFORMATION);
                     }
                     Err(e) => {
-                        message(hwnd, &actions::error_text(e), MB_OK | MB_ICONERROR);
+                        report_error(hwnd, e);
                     }
                 }
             }
@@ -849,12 +917,12 @@ fn exec(cmd: u32) {
                         });
                         if let Some(mask) = chosen {
                             if let Err(e) = actions::set_affinity(pid, mask) {
-                                message(hwnd, &actions::error_text(e), MB_OK | MB_ICONERROR);
+                                report_error(hwnd, e);
                             }
                         }
                     }
                     Err(e) => {
-                        message(hwnd, &actions::error_text(e), MB_OK | MB_ICONERROR);
+                        report_error(hwnd, e);
                     }
                 }
             }
@@ -862,7 +930,7 @@ fn exec(cmd: u32) {
         C_RESTART_EXPLORER => {
             if let Some(&pid) = tg.pids.first() {
                 if let Err(e) = actions::restart_explorer(pid) {
-                    message(hwnd, &actions::error_text(e), MB_OK | MB_ICONERROR);
+                    report_error(hwnd, e);
                 }
             }
         }
@@ -883,7 +951,7 @@ fn exec(cmd: u32) {
         C_ENABLE | C_DISABLE => {
             if let Some(item) = &tg.startup {
                 if let Err(e) = startup::set_enabled(item, cmd == C_ENABLE) {
-                    message(hwnd, &actions::error_text(e), MB_OK | MB_ICONERROR);
+                    report_error(hwnd, e);
                 }
                 with(|ui| ui.startup = startup::enumerate());
             }
@@ -891,14 +959,14 @@ fn exec(cmd: u32) {
         C_DISCONNECT | C_SIGNOFF => {
             if let Some(s) = &tg.session {
                 let q = if cmd == C_SIGNOFF {
-                    tf("Are you sure you want to sign off {0}?\n\nAny unsaved data might be lost.", &[&s.user])
+                    tf("Sign off {0}?\n\nAll programs in this session close; unsaved work is lost.", &[&s.user])
                 } else {
-                    tf("Are you sure you want to disconnect {0}?\n\nAny unsaved data might be lost.", &[&s.user])
+                    tf("Disconnect {0}?\n\nPrograms keep running, but the session is no longer shown on screen.", &[&s.user])
                 };
                 if message(hwnd, &q, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES {
                     let r = if cmd == C_SIGNOFF { users::sign_off(s.id) } else { users::disconnect(s.id) };
                     if let Err(e) = r {
-                        message(hwnd, &actions::error_text(e), MB_OK | MB_ICONERROR);
+                        report_error(hwnd, e);
                     }
                 }
             }
@@ -907,10 +975,10 @@ fn exec(cmd: u32) {
         c if (C_PRIORITY..C_PRIORITY + 6).contains(&c) => {
             let (label, class, _) = actions::PRIORITIES[(c - C_PRIORITY) as usize];
             if let Some(&pid) = tg.pids.first() {
-                let q = tf("Do you want to change the priority of {0} to {1}?\n\nChanging the priority of certain processes could cause system instability.", &[&tg.name, t(label)]);
+                let q = tf("Set the priority of {0} to {1}?\n\nAn unsuitable priority can slow down Windows or make it unstable.", &[&tg.name, t(label)]);
                 if message(hwnd, &q, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES {
                     if let Err(e) = actions::set_priority(pid, class) {
-                        message(hwnd, &actions::error_text(e), MB_OK | MB_ICONERROR);
+                        report_error(hwnd, e);
                     }
                 }
             }
@@ -1225,6 +1293,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             WM_LBUTTONUP => {
                 let (x, y) = ((lparam & 0xffff) as i16 as i32, ((lparam >> 16) & 0xffff) as i16 as i32);
                 match with(|ui| hit_test(ui, x, y)).flatten() {
+                    Some(Hit::Elevate) => restart_as_admin(),
                     Some(Hit::Hamburger) => {
                         with(|ui| {
                             ui.settings.nav_collapsed = !ui.settings.nav_collapsed;
@@ -1314,7 +1383,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             }
             WM_APP_SERVICE_DONE => {
                 if wparam != 0 {
-                    message(hwnd, &actions::error_text(wparam as u32), MB_OK | MB_ICONERROR);
+                    report_error(hwnd, wparam as u32);
                 }
                 with(|ui| ui.services = ui.svc_list.enumerate());
                 refresh_page(false);
